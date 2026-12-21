@@ -61,31 +61,75 @@ if(BUILD_AUDIO)
     target_link_libraries(r2d2_core PUBLIC miniaudio)
     target_compile_definitions(r2d2_core PUBLIC R2D2_HAS_AUDIO)
 
-    if(UNIX AND NOT APPLE)
+    if(UNIX)
         target_link_libraries(r2d2_core PUBLIC m dl)
     endif()
 endif()
 
-# --- Module optionnel : IA (ONNX Runtime) ---
+# --- Module optionnel : IA (ONNX Runtime - Linux / Windows) ---
 if(BUILD_ONNX)
+    set(ONNXRUNTIME_VERSION "1.32.0")
+
+    if(WIN32)
+        if(CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|aarch64")
+            set(ORT_ARCHIVE "onnxruntime-win-arm64-${ONNXRUNTIME_VERSION}.zip")
+        else()
+            set(ORT_ARCHIVE "onnxruntime-win-x64-${ONNXRUNTIME_VERSION}.zip")
+        endif()
+    elseif(UNIX)
+        if(CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|aarch64")
+            set(ORT_ARCHIVE "onnxruntime-linux-aarch64-${ONNXRUNTIME_VERSION}.tgz")
+        else()
+            set(ORT_ARCHIVE "onnxruntime-linux-x64-${ONNXRUNTIME_VERSION}.tgz")
+        endif()
+    else()
+        message(FATAL_ERROR "ONNX Runtime n'est configuré que pour Linux et Windows.")
+    endif()
+
     FetchContent_Declare(
         onnxruntime_bin
-        URL https://github.com/microsoft/onnxruntime
+        URL "https://github.com/microsoft/onnxruntime/releases/download/v${ONNXRUNTIME_VERSION}/${ORT_ARCHIVE}"
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     )
     FetchContent_MakeAvailable(onnxruntime_bin)
 
     add_library(onnxruntime SHARED IMPORTED)
-    set_target_properties(onnxruntime PROPERTIES
-        IMPORTED_LOCATION "${onnxruntime_bin_SOURCE_DIR}/lib/libonnxruntime.so"
-        INTERFACE_INCLUDE_DIRECTORIES "${onnxruntime_bin_SOURCE_DIR}/include"
-    )
+    if(WIN32)
+        set_target_properties(onnxruntime PROPERTIES
+            IMPORTED_IMPLIB "${onnxruntime_bin_SOURCE_DIR}/lib/onnxruntime.lib"
+            IMPORTED_LOCATION "${onnxruntime_bin_SOURCE_DIR}/lib/onnxruntime.dll"
+            INTERFACE_INCLUDE_DIRECTORIES "${onnxruntime_bin_SOURCE_DIR}/include"
+        )
+    else()
+        set_target_properties(onnxruntime PROPERTIES
+            IMPORTED_LOCATION "${onnxruntime_bin_SOURCE_DIR}/lib/libonnxruntime.so"
+            INTERFACE_INCLUDE_DIRECTORIES "${onnxruntime_bin_SOURCE_DIR}/include"
+        )
+    endif()
 
     target_link_libraries(r2d2_core PUBLIC onnxruntime)
     target_compile_definitions(r2d2_core PUBLIC R2D2_HAS_ONNX)
-    set(R2D2_ONNX_LIB_DIR "${onnxruntime_bin_SOURCE_DIR}/lib" PARENT_SCOPE)
+    set(R2D2_ONNX_LIB_DIR "${onnxruntime_bin_SOURCE_DIR}/lib")
 endif()
 
+# Helper pour déployer la DLL (Windows) ou le RPATH (Linux) sur les cibles finales
+function(r2d2_setup_onnx_runtime TARGET_NAME)
+    if(BUILD_ONNX)
+        if(WIN32)
+            add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${R2D2_ONNX_LIB_DIR}/onnxruntime.dll"
+                    "$<TARGET_FILE_DIR:${TARGET_NAME}>"
+                COMMENT "Copie de onnxruntime.dll vers ${TARGET_NAME}"
+            )
+        elseif(UNIX)
+            set_target_properties(${TARGET_NAME} PROPERTIES
+                BUILD_RPATH "${R2D2_ONNX_LIB_DIR}"
+                INSTALL_RPATH "$ORIGIN"
+            )
+        endif()
+    endif()
+endfunction()
 
 # --- Module optionnel : Bindings Python (Modding) ---
 if(BUILD_PY_BINDINGS)
@@ -122,7 +166,13 @@ if(BUILD_PY_BINDINGS)
 
     target_link_libraries(_r2d2 PRIVATE r2d2_core)
     set_target_properties(_r2d2 PROPERTIES PREFIX "")
+    r2d2_setup_onnx_runtime(_r2d2)
+
     install(TARGETS _r2d2 LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    if(BUILD_ONNX)
+        file(GLOB ORT_SHARED_LIBS "${R2D2_ONNX_LIB_DIR}/*.so*" "${R2D2_ONNX_LIB_DIR}/*.dll")
+        install(FILES ${ORT_SHARED_LIBS} DESTINATION ${CMAKE_INSTALL_LIBDIR})
+    endif()
 endif()
 
 if(BUILD_DEMO)
@@ -130,11 +180,13 @@ if(BUILD_DEMO)
     if(EXISTS "${DEMO_MAIN}")
         add_executable(r2d2_demo "${DEMO_MAIN}")
         target_link_libraries(r2d2_demo PRIVATE r2d2_core)
+        r2d2_setup_onnx_runtime(r2d2_demo)
     endif()
 endif()
 
 if(BUILD_TESTING)
     add_executable(r2d2_performance_test tests/performance_profile_test.cpp)
     target_link_libraries(r2d2_performance_test PRIVATE r2d2_core)
+    r2d2_setup_onnx_runtime(r2d2_performance_test)
     add_test(NAME r2d2_performance_test COMMAND r2d2_performance_test)
 endif()
