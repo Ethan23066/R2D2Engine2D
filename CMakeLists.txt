@@ -70,7 +70,8 @@ endif()
 if(BUILD_ONNX)
     FetchContent_Declare(
         onnxruntime_bin
-        URL https://github.com/onnx/onnx
+        URL https://github.com/microsoft/onnxruntime
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     )
     FetchContent_MakeAvailable(onnxruntime_bin)
 
@@ -84,6 +85,7 @@ if(BUILD_ONNX)
     target_compile_definitions(r2d2_core PUBLIC R2D2_HAS_ONNX)
     set(R2D2_ONNX_LIB_DIR "${onnxruntime_bin_SOURCE_DIR}/lib" PARENT_SCOPE)
 endif()
+
 
 # --- Module optionnel : Bindings Python (Modding) ---
 if(BUILD_PY_BINDINGS)
