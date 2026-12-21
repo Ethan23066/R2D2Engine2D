@@ -9,8 +9,11 @@ include(GNUInstallDirs)
 include(CTest)
 include(FetchContent)
 
+# Catalogue des options disponibles pour les jeux
 option(BUILD_PY_BINDINGS "Build Python bindings (Free-Threaded preferred, GIL fallback)" ON)
-option(BUILD_DEMO "Build demo executable when its source is available" ON)
+option(BUILD_DEMO        "Build demo executable when its source is available" ON)
+option(BUILD_AUDIO       "Build native audio support via miniaudio" ON)
+option(BUILD_ONNX        "Build AI inference support via ONNX Runtime" OFF)
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GLFW REQUIRED IMPORTED_TARGET glfw3)
@@ -42,6 +45,47 @@ target_include_directories(r2d2_core PUBLIC
 target_compile_features(r2d2_core PUBLIC cxx_std_23)
 target_link_libraries(r2d2_core PUBLIC PkgConfig::GLFW OpenGL::GL Threads::Threads)
 
+# --- Module optionnel : Audio (miniaudio) ---
+if(BUILD_AUDIO)
+    FetchContent_Declare(
+        miniaudio
+        GIT_REPOSITORY https://github.com/mackron/miniaudio
+        GIT_TAG        0.11.26
+        GIT_SHALLOW    TRUE
+    )
+    set(MINIAUDIO_NO_EXTRA_NODES ON CACHE BOOL "" FORCE)
+    set(MINIAUDIO_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    FetchContent_MakeAvailable(miniaudio)
+
+    target_include_directories(r2d2_core PUBLIC ${miniaudio_SOURCE_DIR})
+    target_link_libraries(r2d2_core PUBLIC miniaudio)
+    target_compile_definitions(r2d2_core PUBLIC R2D2_HAS_AUDIO)
+
+    if(UNIX AND NOT APPLE)
+        target_link_libraries(r2d2_core PUBLIC m dl)
+    endif()
+endif()
+
+# --- Module optionnel : IA (ONNX Runtime) ---
+if(BUILD_ONNX)
+    FetchContent_Declare(
+        onnxruntime_bin
+        URL https://github.com/onnx/onnx
+    )
+    FetchContent_MakeAvailable(onnxruntime_bin)
+
+    add_library(onnxruntime SHARED IMPORTED)
+    set_target_properties(onnxruntime PROPERTIES
+        IMPORTED_LOCATION "${onnxruntime_bin_SOURCE_DIR}/lib/libonnxruntime.so"
+        INTERFACE_INCLUDE_DIRECTORIES "${onnxruntime_bin_SOURCE_DIR}/include"
+    )
+
+    target_link_libraries(r2d2_core PUBLIC onnxruntime)
+    target_compile_definitions(r2d2_core PUBLIC R2D2_HAS_ONNX)
+    set(R2D2_ONNX_LIB_DIR "${onnxruntime_bin_SOURCE_DIR}/lib" PARENT_SCOPE)
+endif()
+
+# --- Module optionnel : Bindings Python (Modding) ---
 if(BUILD_PY_BINDINGS)
     set(Python_FIND_UNVERSIONED_NAMES FIRST)
     find_package(Python 3.12 REQUIRED COMPONENTS Interpreter Development.Module)
